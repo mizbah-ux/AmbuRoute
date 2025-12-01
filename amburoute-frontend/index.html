@@ -1,0 +1,89 @@
+<!-- frontend/index.html -->
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>AmbuRoute Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+  <style>
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; }
+    #map { height: 82vh; width: 100%; }
+    .controls { padding: 10px; display:flex; gap:10px; align-items:center; }
+    .card { background:white; padding:8px; border-radius:6px; box-shadow:0 1px 6px rgba(0,0,0,0.1); }
+  </style>
+</head>
+<body>
+  <div class="controls card">
+    Start: <input id="start" value="A" />
+    End: <input id="end" value="E" />
+    Time: <input id="time" type="datetime-local" />
+    <button id="go">Compute Route</button>
+    <span id="eta"></span>
+  </div>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <script>
+    const nodeCoords = {
+      'A': [12.9716,77.5946],
+      'B': [12.9726,77.6000],
+      'C': [12.9660,77.5970],
+      'D': [12.9600,77.5900],
+      'E': [12.9550,77.5960],
+      'F': [12.9640,77.6050]
+    };
+
+    const map = L.map('map').setView(nodeCoords['A'], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19
+    }).addTo(map);
+
+    // draw node markers
+    Object.entries(nodeCoords).forEach(([id, coord])=>{
+      L.circleMarker(coord, {radius:6}).addTo(map).bindPopup(id);
+    });
+
+    let routeLayerGroup = L.featureGroup().addTo(map);
+
+    document.getElementById('go').addEventListener('click', async ()=>{
+      routeLayerGroup.clearLayers();
+      const start = document.getElementById('start').value.trim();
+      const end = document.getElementById('end').value.trim();
+      let time = document.getElementById('time').value;
+      if(!time) time = new Date().toISOString();
+      const payload = { start, end, departure_time: time };
+      document.getElementById('eta').innerText = 'Computing...';
+      try {
+        const res = await fetch('http://localhost:8000/route', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if(data.error){
+          document.getElementById('eta').innerText = data.error;
+          return;
+        }
+        document.getElementById('eta').innerText = 'ETA (min): ' + data.total_travel_time_min;
+        // Draw path nodes as polyline
+        const latlngs = data.path_nodes.map(n => nodeCoords[n]);
+        L.polyline(latlngs).addTo(routeLayerGroup);
+        // Draw edge info markers midpoints
+        data.edges.forEach(edge=>{
+          const a = nodeCoords[edge.u];
+          const b = nodeCoords[edge.v];
+          const mid = [(a[0]+b[0])/2, (a[1]+b[1])/2];
+          L.marker(mid).addTo(routeLayerGroup).bindPopup(
+            `${edge.u}→${edge.v}<br/>seg:${edge.segment_id}<br/>pred:${edge.pred_density.toFixed(1)}%<br/>t=${Math.round(edge.travel_time_sec)}s`
+          );
+        });
+        map.fitBounds(routeLayerGroup.getBounds().pad(0.5));
+      } catch (err) {
+        console.error(err);
+        document.getElementById('eta').innerText = 'Request failed';
+      }
+    });
+  </script>
+</body>
+</html>
